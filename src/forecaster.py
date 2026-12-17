@@ -1,6 +1,4 @@
 """Model 2: LSTM forecasting next week's spending per category."""
-import json
-
 import joblib
 import matplotlib
 matplotlib.use("Agg")
@@ -9,94 +7,89 @@ import numpy as np
 import pandas as pd
 import tensorflow as tf
 
-from data import MODELS_DIR, OUT_DIR
+from data import CATEGORIES, MODELS_DIR, OUT_DIR
 
-FORECAST_CATS = ["Food", "Transportation", "Household", "Other"]
-WINDOW = 14    # days of history fed to the LSTM
-HORIZON = 7    # predict the total of the next 7 days
+WINDOW = 8     # weeks of history fed to the LSTM
+N_TEST = 12    # last 12 weekly windows are held out, in time order
 
 
-def daily_matrix(exp):
-    e = exp.copy()
-    e["cat"] = e["category_merged"].where(e["category_merged"].isin(FORECAST_CATS), "Other")
-    e["day"] = e["date"].dt.normalize()
-    m = e.pivot_table(index="day", columns="cat", values="amount", aggfunc="sum", fill_value=0)
-    m = m.reindex(pd.date_range(m.index.min(), m.index.max(), freq="D"), fill_value=0)
-    return m.reindex(columns=FORECAST_CATS, fill_value=0)
+def weekly_matrix(exp):
+    w = exp.assign(week=exp["date"].dt.to_period("W-SUN").dt.start_time)
+    m = w.pivot_table(index="week", columns="category", values="amount", aggfunc="sum", fill_value=0)
+    m = m.reindex(pd.date_range(m.index.min(), m.index.max(), freq="W-MON"), fill_value=0)
+    return m.reindex(columns=CATEGORIES, fill_value=0)
 
 
 def make_windows(arr):
-    X, Y = [], []
-    for i in range(len(arr) - WINDOW - HORIZON + 1):
-        X.append(arr[i:i + WINDOW])
-        Y.append(arr[i + WINDOW:i + WINDOW + HORIZON].sum(0))
-    return np.array(X), np.array(Y)
+    X = np.array([arr[i:i + WINDOW] for i in range(len(arr) - WINDOW)])
+    Y = np.array([arr[i + WINDOW] for i in range(len(arr) - WINDOW)])
+    return X, Y
 
 
-def build_model(n_cats):
+def build_model(n):
     model = tf.keras.Sequential([
-        tf.keras.layers.Input(shape=(WINDOW, n_cats)),
+        tf.keras.layers.Input(shape=(WINDOW, n)),
         tf.keras.layers.LSTM(32),
         tf.keras.layers.Dropout(0.2),
         tf.keras.layers.Dense(16, activation="relu"),
-        tf.keras.layers.Dense(n_cats),
+        tf.keras.layers.Dense(n),
     ])
     model.compile(optimizer=tf.keras.optimizers.Adam(3e-3), loss="mae")
     return model
 
 
 def train(exp):
-    m = daily_matrix(exp)
-    # log1p tames large one-off amounts (rent, bus tickets); scale by train max.
-    logd = np.log1p(m.values)
-    X, Y = make_windows(logd)
-    Y_raw = make_windows(m.values)[1]
-    Yl = np.log1p(Y_raw)
+    m = weekly_matrix(exp)
+    logm = np.log1p(m.values)                     # tame one-off large weeks
+    X, Y = make_windows(logm)
+    Y_raw = m.values[WINDOW:]
+    Xtr, Xte, Ytr = X[:-N_TEST], X[-N_TEST:], Y[:-N_TEST]
+    Yte_raw = Y_raw[-N_TEST:]
+    scale = float(logm[:len(Xtr) + WINDOW].max())
 
-    n_test = 21  # last 3 weeks of windows, kept in time order
-    Xtr, Xte, Ytr, Yte_raw = X[:-n_test], X[-n_test:], Yl[:-n_test], Y_raw[-n_test:]
-    scale = max(Xtr.max(), Ytr.max())
-
-    tf.random.set_seed(42)
-    model = build_model(len(FORECAST_CATS))
-    hist = model.fit(Xtr / scale, Ytr / scale, validation_split=0.15, epochs=300, batch_size=8, verbose=0,
-                     callbacks=[tf.keras.callbacks.EarlyStopping(patience=30, restore_best_weights=True)])
-
+    tf.keras.utils.set_random_seed(42)
+    model = build_model(len(CATEGORIES))
+    hist = model.fit(Xtr / scale, Ytr / scale, validation_split=0.15, epochs=400, batch_size=8, verbose=0,
+                     callbacks=[tf.keras.callbacks.EarlyStopping(patience=40, restore_best_weights=True)])
     pred = np.clip(np.expm1(model.predict(Xte / scale, verbose=0) * scale), 0, None)
-    # Baseline: last 14 days' spending scaled to 7 days.
-    base = np.expm1(Xte).sum(1) * HORIZON / WINDOW
-    mae = np.abs(pred - Yte_raw).mean(0)
-    mae_base = np.abs(base - Yte_raw).mean(0)
-    metrics = {
-        "lstm_mae_per_category_inr": dict(zip(FORECAST_CATS, mae.round(1).tolist())),
-        "baseline_mae_per_category_inr": dict(zip(FORECAST_CATS, mae_base.round(1).tolist())),
-        "lstm_mae_mean": float(mae.mean()), "baseline_mae_mean": float(mae_base.mean()),
-        "n_train_windows": int(len(Xtr)), "n_test_windows": int(n_test),
-    }
-    (OUT_DIR / "forecaster_metrics.json").write_text(json.dumps(metrics, indent=2))
 
-    fig, axes = plt.subplots(2, 2, figsize=(11, 7))
-    for i, (ax, c) in enumerate(zip(axes.ravel(), FORECAST_CATS)):
-        ax.plot(Yte_raw[:, i], label="actual", color="#2a6fdb")
-        ax.plot(pred[:, i], label="LSTM", color="#e0712c")
-        ax.set_title(f"{c}: next-7-day total (INR)")
-        ax.legend(frameon=False)
+    base_mean4 = np.expm1(Xte[:, -4:]).mean(1)    # baseline: average of the last 4 weeks
+    mae = np.abs(pred - Yte_raw).mean(0)
+    mae_base = np.abs(base_mean4 - Yte_raw).mean(0)
+    metrics = {
+        "lstm_mae_inr": dict(zip(CATEGORIES, mae.round(1).tolist())),
+        "baseline_last4wk_mae_inr": dict(zip(CATEGORIES, mae_base.round(1).tolist())),
+        "lstm_mae_mean": round(float(mae.mean()), 1),
+        "baseline_mae_mean": round(float(mae_base.mean()), 1),
+        "n_weeks": int(len(m)), "n_train_windows": int(len(Xtr)), "n_test_windows": N_TEST,
+    }
+
+    weeks = m.index[WINDOW:][-N_TEST:]
+    fig, axes = plt.subplots(1, 3, figsize=(14, 3.8))
+    for i, (ax, c) in enumerate(zip(axes, CATEGORIES)):
+        ax.plot(weeks, Yte_raw[:, i], marker="o", label="actual", color="#2a6fdb")
+        ax.plot(weeks, pred[:, i], marker="o", label="LSTM", color="#e0712c")
+        ax.plot(weeks, base_mean4[:, i], ls="--", label="4-week avg", color="#9aa5b1")
+        ax.set_title(f"{c}: weekly spend (INR)")
+        ax.tick_params(axis="x", rotation=45)
+        ax.legend(frameon=False, fontsize=8)
     fig.tight_layout()
     fig.savefig(OUT_DIR / "forecast_test.png", dpi=120)
     plt.close(fig)
 
-    # Retrain on every window, then forecast the week after the data ends.
-    full = build_model(len(FORECAST_CATS))
-    full.fit(X / scale, Yl / scale, epochs=len(hist.history["loss"]), batch_size=8, verbose=0)
+    # Retrain on all windows, then forecast the week after the data ends.
+    tf.keras.utils.set_random_seed(42)
+    full = build_model(len(CATEGORIES))
+    full.fit(X / scale, Y / scale, epochs=max(len(hist.history["loss"]), 50), batch_size=8, verbose=0)
     full.save(MODELS_DIR / "forecaster.keras")
-    joblib.dump({"scale": float(scale)}, MODELS_DIR / "forecaster_prep.joblib")
+    joblib.dump({"scale": scale}, MODELS_DIR / "forecaster_prep.joblib")
 
-    last = logd[-WINDOW:][None] / scale
-    nxt = np.clip(np.expm1(full.predict(last, verbose=0)[0] * scale), 0, None)
-    start = m.index[-1] + pd.Timedelta(days=1)
+    nxt = np.clip(np.expm1(full.predict(logm[-WINDOW:][None] / scale, verbose=0)[0] * scale), 0, None)
+    start = m.index[-1] + pd.Timedelta(days=7)
     forecast = pd.DataFrame({
-        "period_start": start.strftime("%Y-%m-%d"),
-        "period_end": (start + pd.Timedelta(days=HORIZON - 1)).strftime("%Y-%m-%d"),
-        "category": FORECAST_CATS, "predicted_inr": nxt.round(0),
+        "week_start": start.strftime("%Y-%m-%d"),
+        "category": CATEGORIES,
+        "predicted_inr": nxt.round(0),
+        "last_4wk_avg_inr": m.values[-4:].mean(0).round(0),
     })
     return metrics, forecast

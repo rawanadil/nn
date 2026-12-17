@@ -7,68 +7,91 @@ import numpy as np
 import pandas as pd
 import tensorflow as tf
 
-from data import MAIN_CATEGORIES, MODELS_DIR, OUT_DIR
+from data import CATEGORIES, MODELS_DIR, OUT_DIR
 
 PERCENTILE = 95
+N_MODELS = 5      # ensemble of autoencoders with different seeds; their errors are averaged
 
 
-def features(exp, cat_stats):
-    log_amt = np.log1p(exp["amount"].values)
-    mean = exp["category_merged"].map(cat_stats["mean"]).fillna(cat_stats["mean"].mean()).values
-    std = exp["category_merged"].map(cat_stats["std"]).fillna(1.0).values
-    z = (log_amt - mean) / np.where(std > 0, std, 1.0)
-    hour = exp["date"].dt.hour.values
-    dow = exp["date"].dt.dayofweek.values
-    onehot = np.stack([(exp["category_merged"] == c).values.astype(float) for c in MAIN_CATEGORIES], 1)
-    num = np.stack([
-        log_amt / 10.0, z / 3.0,
-        np.sin(2 * np.pi * hour / 24), np.cos(2 * np.pi * hour / 24),
-        np.sin(2 * np.pi * dow / 7), np.cos(2 * np.pi * dow / 7),
-    ], 1)
-    return np.hstack([num, onehot]).astype("float32")
+def fit_stats(exp):
+    log_amt = np.log1p(exp["amount"])
+    cat = log_amt.groupby(exp["category"]).agg(["mean", "std"])
+    st = {"cat": cat, "mean": float(log_amt.mean()), "std": float(log_amt.std())}
+    raw = amount_features(exp, st)
+    # Map the normal range (1st-99th percentile) to [0.25, 0.75]; values beyond it are left unclipped.
+    st["lo"], st["hi"] = np.percentile(raw, 1, axis=0), np.percentile(raw, 99, axis=0)
+    st["cat_median"] = exp.groupby("category")["amount"].median()
+    return st
+
+
+def amount_features(df, st):
+    log_amt = np.log1p(df["amount"].values)
+    cm = df["category"].map(st["cat"]["mean"]).fillna(st["mean"]).values
+    cs = df["category"].map(st["cat"]["std"]).fillna(st["std"]).values
+    return np.stack([log_amt, (log_amt - cm) / cs], 1)
+
+
+def features(df, st):
+    """Amount (overall and relative to its category) plus category and time of day.
+    Amounts are scaled so the normal range sits inside (0, 1); the decoder ends in a sigmoid,
+    so amounts outside that range cannot be reconstructed and get a high error."""
+    amt = 0.25 + 0.5 * (amount_features(df, st) - st["lo"]) / (st["hi"] - st["lo"])
+    hour = df["date"].dt.hour.values
+    onehot = np.stack([(df["category"] == c).values.astype(float) for c in CATEGORIES], 1)
+    tod = 0.5 + 0.5 * np.stack([np.sin(2 * np.pi * hour / 24), np.cos(2 * np.pi * hour / 24)], 1)
+    return np.hstack([amt, 0.5 * onehot, 0.3 * tod]).astype("float32")
 
 
 def build_model(n):
     inp = tf.keras.layers.Input(shape=(n,))
-    h = tf.keras.layers.Dense(8, activation="relu")(inp)
-    h = tf.keras.layers.Dense(4, activation="relu")(h)       # bottleneck
+    h = tf.keras.layers.GaussianNoise(0.05)(inp)              # denoising: no memorising single rows
     h = tf.keras.layers.Dense(8, activation="relu")(h)
-    out = tf.keras.layers.Dense(n)(h)
+    h = tf.keras.layers.Dense(2, activation="relu")(h)       # bottleneck
+    h = tf.keras.layers.Dense(8, activation="relu")(h)
+    out = tf.keras.layers.Dense(n, activation="sigmoid")(h)
     model = tf.keras.Model(inp, out)
-    model.compile(optimizer=tf.keras.optimizers.Adam(1e-2), loss="mse")
+    model.compile(optimizer=tf.keras.optimizers.Adam(5e-3), loss="mse")
     return model
 
 
+def recon_error(models, X):
+    """Error on the two amount features (category and time are context only), averaged over the ensemble."""
+    return np.mean([((m.predict(X, verbose=0)[:, :2] - X[:, :2]) ** 2).mean(1) for m in models], 0)
+
+
+def above_median(df, st):
+    """Alerts are about overspending, so only amounts above their category's median can be flagged."""
+    return df["amount"].values > df["category"].map(st["cat_median"]).fillna(0).values
+
+
 def train(exp):
-    log_amt = np.log1p(exp["amount"])
-    cat_stats = log_amt.groupby(exp["category_merged"]).agg(["mean", "std"]).fillna(1.0)
-    X = features(exp, cat_stats)
-
-    tf.random.set_seed(42)
-    model = build_model(X.shape[1])
-    model.fit(X, X, epochs=300, batch_size=16, verbose=0, validation_split=0.1,
-              callbacks=[tf.keras.callbacks.EarlyStopping(patience=25, restore_best_weights=True)])
-    err = ((model.predict(X, verbose=0) - X) ** 2).mean(1)
+    st = fit_stats(exp)
+    X = features(exp, st)
+    model = []
+    for seed in range(N_MODELS):
+        tf.keras.utils.set_random_seed(seed)
+        m = build_model(X.shape[1])
+        m.fit(X, X, epochs=200, batch_size=32, verbose=0, shuffle=True)
+        m.save(MODELS_DIR / f"autoencoder_{seed}.keras")
+        model.append(m)
+    err = recon_error(model, X)
     threshold = float(np.percentile(err, PERCENTILE))
+    joblib.dump({"stats": st, "threshold": threshold}, MODELS_DIR / "autoencoder_prep.joblib")
 
-    model.save(MODELS_DIR / "autoencoder.keras")
-    joblib.dump({"cat_stats": cat_stats, "threshold": threshold}, MODELS_DIR / "autoencoder_prep.joblib")
+    result = exp[["date", "category", "title", "amount"]].copy()
+    result["anomaly_score"] = err.round(4)
+    result["is_anomaly"] = (err > threshold) & above_median(exp, st)
 
-    result = exp[["date", "category_merged", "note", "amount"]].copy()
-    result["anomaly_score"] = err
-    result["is_anomaly"] = err > threshold
+    # Sanity check with synthetic anomalies: ordinary rows with amounts inflated 10-30x.
+    sample = exp[~result["is_anomaly"]].sample(100, random_state=0).copy()
+    sample["amount"] *= np.random.default_rng(0).uniform(10, 30, len(sample))
+    injected_recall = float(((recon_error(model, features(sample, st)) > threshold) & above_median(sample, st)).mean())
 
-    # Sanity check: inject inflated copies of normal rows and see how many are caught.
-    rng = np.random.default_rng(0)
-    sample = exp.sample(30, random_state=0).copy()
-    sample["amount"] = sample["amount"] * rng.uniform(8, 20, len(sample))
-    inj_err = ((model.predict(features(sample, cat_stats), verbose=0) - features(sample, cat_stats)) ** 2).mean(1)
-    injected_recall = float((inj_err > threshold).mean())
-
-    fig, ax = plt.subplots(figsize=(10, 4))
-    ax.scatter(result["date"], result["amount"], c=np.where(result["is_anomaly"], "#d62728", "#9aa5b1"), s=18)
+    fig, ax = plt.subplots(figsize=(11, 4))
+    colors = np.where(result["is_anomaly"], "#d62728", "#9aa5b1")
+    ax.scatter(result["date"], result["amount"], c=colors, s=14)
     ax.set_yscale("log")
-    ax.set_title("Expenses (red = flagged by autoencoder)")
+    ax.set_title(f"Expenses: red = flagged by autoencoder (top {100 - PERCENTILE}% error, above category median)")
     ax.set_ylabel("INR (log scale)")
     fig.tight_layout()
     fig.savefig(OUT_DIR / "anomalies.png", dpi=120)
@@ -78,11 +101,10 @@ def train(exp):
 
 class AnomalyDetector:
     def __init__(self):
-        self.model = tf.keras.models.load_model(MODELS_DIR / "autoencoder.keras")
+        self.model = [tf.keras.models.load_model(MODELS_DIR / f"autoencoder_{i}.keras") for i in range(N_MODELS)]
         prep = joblib.load(MODELS_DIR / "autoencoder_prep.joblib")
-        self.cat_stats, self.threshold = prep["cat_stats"], prep["threshold"]
+        self.stats, self.threshold = prep["stats"], prep["threshold"]
 
     def score(self, df: pd.DataFrame):
-        X = features(df, self.cat_stats)
-        err = ((self.model.predict(X, verbose=0) - X) ** 2).mean(1)
-        return err, err > self.threshold
+        err = recon_error(self.model, features(df, self.stats))
+        return err, (err > self.threshold) & above_median(df, self.stats)

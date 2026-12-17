@@ -1,76 +1,78 @@
-"""Model 1: predict an expense's category from its description (neural network)."""
-import json
-
+"""Model 1: predict an expense's category from its title (neural network)."""
 import joblib
 import numpy as np
 import tensorflow as tf
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.linear_model import LogisticRegression
-from sklearn.metrics import classification_report, f1_score, accuracy_score
-from sklearn.model_selection import train_test_split
+from sklearn.metrics import accuracy_score, classification_report, f1_score
+from sklearn.model_selection import StratifiedKFold
 from sklearn.preprocessing import LabelEncoder
-from sklearn.utils.class_weight import compute_class_weight
 
 from data import MODELS_DIR, OUT_DIR
+
+EPOCHS = 60
+
+
+def make_vectorizer():
+    # Character n-grams cope with short, inconsistent titles ("AtR", "AtrR", "Bus: RtG").
+    return TfidfVectorizer(analyzer="char_wb", ngram_range=(1, 4), sublinear_tf=True)
 
 
 def build_model(n_features, n_classes):
     model = tf.keras.Sequential([
         tf.keras.layers.Input(shape=(n_features,)),
-        tf.keras.layers.Dense(64, activation="relu", kernel_regularizer=tf.keras.regularizers.l2(1e-3)),
-        tf.keras.layers.Dropout(0.4),
         tf.keras.layers.Dense(32, activation="relu"),
         tf.keras.layers.Dropout(0.3),
         tf.keras.layers.Dense(n_classes, activation="softmax"),
     ])
-    model.compile(optimizer=tf.keras.optimizers.Adam(1e-3),
-                  loss="sparse_categorical_crossentropy", metrics=["accuracy"])
+    model.compile(optimizer=tf.keras.optimizers.Adam(5e-3), loss="sparse_categorical_crossentropy",
+                  metrics=["accuracy"])
     return model
 
 
+def class_weights(y, n):
+    w = len(y) / (n * np.bincount(y, minlength=n).clip(1))
+    return {i: float(v) for i, v in enumerate(w)}
+
+
+def fit(texts, y, n):
+    vec = make_vectorizer()
+    X = vec.fit_transform(texts).toarray()
+    tf.keras.utils.set_random_seed(42)
+    model = build_model(X.shape[1], n)
+    model.fit(X, y, epochs=EPOCHS, batch_size=32, verbose=0, class_weight=class_weights(y, n))
+    return vec, model
+
+
 def train(exp):
-    data = exp[exp["note"].str.len() > 0].copy()
-    texts = data["note"].str.lower().values
+    labelled = exp[exp["category"].notna()]
+    texts = labelled["title"].str.lower().values
     enc = LabelEncoder()
-    y = enc.fit_transform(data["category_merged"])
+    y = enc.fit_transform(labelled["category"])
+    n = len(enc.classes_)
 
-    # Character n-grams handle short, inconsistent notes ("Rapido", "Rapido to pg").
-    vec = TfidfVectorizer(analyzer="char_wb", ngram_range=(2, 4), min_df=1, sublinear_tf=True)
+    # 5-fold stratified cross-validation: neural net vs. logistic-regression baseline.
+    y_true, y_nn, y_lr = [], [], []
+    for tr, te in StratifiedKFold(5, shuffle=True, random_state=42).split(texts, y):
+        vec, model = fit(texts[tr], y[tr], n)
+        Xte = vec.transform(texts[te]).toarray()
+        y_nn.extend(model.predict(Xte, verbose=0).argmax(1))
+        lr = LogisticRegression(max_iter=2000, class_weight="balanced").fit(vec.transform(texts[tr]), y[tr])
+        y_lr.extend(lr.predict(vec.transform(texts[te])))
+        y_true.extend(y[te])
 
-    # Stratify only where every class has at least 2 rows.
-    counts = np.bincount(y)
-    strat = y if counts.min() >= 2 else None
-    X_tr_t, X_te_t, y_tr, y_te = train_test_split(texts, y, test_size=0.25, random_state=42, stratify=strat)
-    X_tr = vec.fit_transform(X_tr_t).toarray()
-    X_te = vec.transform(X_te_t).toarray()
-
-    cw = compute_class_weight("balanced", classes=np.unique(y_tr), y=y_tr)
-    cw = {int(c): float(w) for c, w in zip(np.unique(y_tr), cw)}
-
-    tf.random.set_seed(42)
-    model = build_model(X_tr.shape[1], len(enc.classes_))
-    model.fit(X_tr, y_tr, validation_split=0.15, epochs=150, batch_size=16, class_weight=cw, verbose=0,
-              callbacks=[tf.keras.callbacks.EarlyStopping(patience=15, restore_best_weights=True)])
-
-    pred = model.predict(X_te, verbose=0).argmax(1)
-    base = LogisticRegression(max_iter=2000, class_weight="balanced").fit(X_tr, y_tr).predict(X_te)
-
-    labels = np.arange(len(enc.classes_))
     metrics = {
-        "nn_accuracy": accuracy_score(y_te, pred),
-        "nn_macro_f1": f1_score(y_te, pred, average="macro", labels=labels, zero_division=0),
-        "baseline_logreg_accuracy": accuracy_score(y_te, base),
-        "baseline_logreg_macro_f1": f1_score(y_te, base, average="macro", labels=labels, zero_division=0),
-        "n_train": int(len(y_tr)), "n_test": int(len(y_te)),
+        "nn_accuracy": accuracy_score(y_true, y_nn),
+        "nn_macro_f1": f1_score(y_true, y_nn, average="macro"),
+        "baseline_logreg_accuracy": accuracy_score(y_true, y_lr),
+        "baseline_logreg_macro_f1": f1_score(y_true, y_lr, average="macro"),
+        "n_labelled": int(len(y)),
     }
-    report = classification_report(y_te, pred, labels=labels, target_names=enc.classes_, zero_division=0)
-    (OUT_DIR / "classifier_report.txt").write_text(report + "\n" + json.dumps(metrics, indent=2))
+    report = classification_report(y_true, y_nn, target_names=enc.classes_, digits=3)
+    (OUT_DIR / "classifier_report.txt").write_text(report)
 
-    # Refit on all labelled rows for use in the pipeline.
-    X_all = vec.fit_transform(texts).toarray()
-    final = build_model(X_all.shape[1], len(enc.classes_))
-    final.fit(X_all, y, epochs=60, batch_size=16, class_weight=cw, verbose=0)
-    final.save(MODELS_DIR / "classifier.keras")
+    vec, model = fit(texts, y, n)
+    model.save(MODELS_DIR / "classifier.keras")
     joblib.dump({"vectorizer": vec, "encoder": enc}, MODELS_DIR / "classifier_prep.joblib")
     return metrics, report
 
@@ -81,6 +83,7 @@ class CategoryPredictor:
         prep = joblib.load(MODELS_DIR / "classifier_prep.joblib")
         self.vec, self.enc = prep["vectorizer"], prep["encoder"]
 
-    def predict(self, notes):
-        p = self.model.predict(self.vec.transform([n.lower() for n in notes]).toarray(), verbose=0)
+    def predict(self, titles):
+        X = self.vec.transform([t.lower() for t in titles]).toarray()
+        p = self.model.predict(X, verbose=0)
         return self.enc.classes_[p.argmax(1)], p.max(1)
