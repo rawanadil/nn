@@ -45,6 +45,7 @@ streamlit run app.py
 ![إضافة معاملة](docs/ui_add.png)
 ![لوحة المصاريف](docs/ui_dash.png)
 ![التوقع](docs/ui_fc.png)
+![التنبيهات](docs/ui_alerts.png)
 
 ## المودلات والنتائج
 
