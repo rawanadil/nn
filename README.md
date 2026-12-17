@@ -18,6 +18,17 @@ python src/run_pipeline.py
 النتائج تطلع بمجلد `outputs/`، والجداول تنحفظ بـ `data/expenses.db`.
 المودلات المدربة موجودة بمجلد `models/`، فتكدر تشغّل الواجهة مباشرة بدون ما تعيد التدريب.
 
+## تشغيله أونلاين من GitHub (Streamlit Community Cloud)
+1. ادخل على https://share.streamlit.io وسجّل دخول بحساب GitHub.
+2. اضغط **Create app**، وبعدها اختار **Deploy a public app from GitHub**.
+3. املأ المعلومات:
+   - **Repository:** `rawanadil/nn`
+   - **Branch:** `claude/nifty-wright-tbdpcx`
+   - **Main file path:** `app.py`
+4. من **Advanced settings** اختار Python 3.12، وبعدها اضغط **Deploy**.
+
+أول تشغيل ياخذ كم دقيقة لأنه ينصّب المكتبات. وإذا المودلات المرفوعة ما تنفتح بنسخ المكتبات اللي عنده، الواجهة تدربها من جديد تلقائياً.
+
 ## الواجهة (Streamlit)
 ```bash
 streamlit run app.py

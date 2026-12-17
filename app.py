@@ -33,7 +33,14 @@ st.markdown("""<style>
 
 @st.cache_resource
 def models():
-    return CategoryPredictor(), AnomalyDetector(), Forecaster()
+    try:
+        return CategoryPredictor(), AnomalyDetector(), Forecaster()
+    except Exception:
+        # Saved models missing or made with other library versions (e.g. on a cloud host): retrain once.
+        import run_pipeline
+        with st.spinner("أول تشغيل: دا ندرب المودلات الثلاثة (دقيقة أو دقيقتين)..."):
+            run_pipeline.main()
+        return CategoryPredictor(), AnomalyDetector(), Forecaster()
 
 
 def ensure_table():
@@ -60,11 +67,8 @@ def load_all():
     return allx.sort_values("date").reset_index(drop=True), new
 
 
-if not DB_PATH.exists():
-    st.error("ماكو قاعدة بيانات. شغّل أول: python src/run_pipeline.py")
-    st.stop()
+clf, det, fc = models()   # trains first if needed, which also builds the database
 ensure_table()
-clf, det, fc = models()
 data, user_rows = load_all()
 
 st.title("💰 محلل المصاريف الذكي")
