@@ -1,0 +1,15 @@
+{
+  "name": "Smart Expense Analyzer",
+  "image": "mcr.microsoft.com/devcontainers/python:3.12",
+  "hostRequirements": { "cpus": 2, "memory": "8gb" },
+  "postCreateCommand": "pip install --no-cache-dir -r requirements.txt",
+  "postAttachCommand": "python server.py",
+  "forwardPorts": [8000],
+  "portsAttributes": {
+    "8000": { "label": "Smart Expense App", "onAutoForward": "openBrowser" }
+  },
+  "customizations": {
+    "codespaces": { "openFiles": ["README.md"] },
+    "vscode": { "extensions": ["ms-python.python"] }
+  }
+}
