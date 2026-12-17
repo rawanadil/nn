@@ -3,5 +3,5 @@ scikit-learn
 pandas
 matplotlib
 joblib
-streamlit
-plotly
+fastapi
+uvicorn
