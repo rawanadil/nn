@@ -1,0 +1,9 @@
+               precision    recall  f1-score   support
+
+ Bills & Fees      0.873     0.917     0.895       218
+Food & Drinks      0.943     0.919     0.931       272
+    Transport      0.981     0.972     0.977       432
+
+     accuracy                          0.944       922
+    macro avg      0.933     0.936     0.934       922
+ weighted avg      0.945     0.944     0.944       922

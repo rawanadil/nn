@@ -1,0 +1,85 @@
+Clean expenses: 934  (2023-04-22 -> 2024-08-11), uncategorised: 12
+
+[1/3] Classifier: title -> category (5-fold CV)
+               precision    recall  f1-score   support
+
+ Bills & Fees      0.873     0.917     0.895       218
+Food & Drinks      0.943     0.919     0.931       272
+    Transport      0.981     0.972     0.977       432
+
+     accuracy                          0.944       922
+    macro avg      0.933     0.936     0.934       922
+ weighted avg      0.945     0.944     0.944       922
+
+{
+  "nn_accuracy": 0.9436008676789588,
+  "nn_macro_f1": 0.9342324895460301,
+  "baseline_logreg_accuracy": 0.9370932754880694,
+  "baseline_logreg_macro_f1": 0.927945600600955,
+  "n_labelled": 922
+}
+
+Uncategorised expenses, labelled by Model 1:
+                   date                                           title  amount predicted_category  confidence
+2023-04-22 07:48:32.170                                          Stonks   130.0       Bills & Fees       1.000
+2023-04-23 06:49:00.000 TO TRANSFER INSUFFICIENT BAL POS DECLINE CHARGE    23.6       Bills & Fees       1.000
+2023-04-24 06:53:00.000                                             FAC    30.0       Bills & Fees       0.985
+2023-04-24 12:47:55.727                                        SQ bands     5.0       Bills & Fees       0.999
+2023-05-14 05:12:00.000                                       Sid payUp   631.0       Bills & Fees       0.893
+2023-05-20 04:42:19.438                                           Chotu    10.0       Bills & Fees       1.000
+2023-05-26 06:05:40.130                                    Baba payback  1400.0       Bills & Fees       0.996
+2023-05-30 03:39:06.540                                             Maa    10.0       Bills & Fees       1.000
+2023-06-09 02:53:59.302                                             Maa    50.0       Bills & Fees       1.000
+2023-07-31 11:50:01.801                                            Goje    10.0      Food & Drinks       0.527
+2023-11-14 02:49:41.199                                             Maa    20.0       Bills & Fees       1.000
+2024-01-11 04:36:59.560                                       Something     5.0       Bills & Fees       1.000
+
+[2/3] LSTM: next week's spending per category
+{
+  "lstm_mae_inr": {
+    "Bills & Fees": 968.6,
+    "Food & Drinks": 172.6,
+    "Transport": 141.3
+  },
+  "baseline_last4wk_mae_inr": {
+    "Bills & Fees": 1363.8,
+    "Food & Drinks": 272.0,
+    "Transport": 190.0
+  },
+  "lstm_mae_mean": 427.5,
+  "baseline_mae_mean": 608.6,
+  "n_weeks": 69,
+  "n_train_windows": 49,
+  "n_test_windows": 12
+}
+week_start      category  predicted_inr  last_4wk_avg_inr
+2024-08-12  Bills & Fees          198.0            1400.0
+2024-08-12 Food & Drinks           42.0              35.0
+2024-08-12     Transport           45.0              28.0
+
+[3/3] Autoencoder: unusual expenses
+threshold=0.0402  flagged=34/934  synthetic-anomaly recall=73%
+                   date      category      title  amount  anomaly_score  is_anomaly
+2024-03-29 15:27:48.850  Bills & Fees        Maa 13000.0         0.0927        True
+2023-06-11 10:05:00.000  Bills & Fees        Mom 11500.0         0.0890        True
+2023-11-29 08:14:04.299  Bills & Fees       Baba 10000.0         0.0843        True
+2024-02-06 08:47:07.084     Transport   Bus Pass   440.0         0.0805        True
+2023-10-24 18:01:00.000     Transport Bus Pass 💳   440.0         0.0797        True
+2023-08-21 12:24:39.732     Transport       Pass   430.0         0.0782        True
+2023-12-16 13:50:00.000     Transport   Bus Pass   430.0         0.0781        True
+2023-05-19 13:28:16.140     Transport   Bus pass   430.0         0.0781        True
+2024-04-22 14:41:00.000     Transport   Bus Pass   430.0         0.0780        True
+2023-11-18 14:33:00.000     Transport   Bus pass   430.0         0.0780        True
+2024-03-01 03:28:51.286  Bills & Fees       Baba  5000.0         0.0603        True
+2024-04-23 17:13:53.508 Food & Drinks Team lunch   795.0         0.0600        True
+2024-05-02 01:46:00.656  Bills & Fees       Baba  5000.0         0.0599        True
+2024-01-31 09:29:03.375  Bills & Fees       Baba  5000.0         0.0592        True
+2023-11-04 04:45:00.000 Food & Drinks      Treat   650.0         0.0529        True
+
+[Pipeline] New transactions -> classify -> anomaly check -> save
+               date   title  amount      category  confidence  anomaly_score  is_anomaly
+2024-08-12 09:10:00     Bus    20.0     Transport       1.000         0.0014       False
+2024-08-12 13:40:00  Snacks    30.0 Food & Drinks       0.992         0.0021       False
+2024-08-12 18:05:00 Netflix   199.0  Bills & Fees       1.000         0.0029       False
+2024-08-13 02:30:00 Biryani  2500.0  Bills & Fees       0.562         0.0396       False
+2024-08-13 11:00:00    Auto  1500.0     Transport       1.000         0.1680        True

@@ -1,0 +1,32 @@
+{
+  "classifier": {
+    "nn_accuracy": 0.9436008676789588,
+    "nn_macro_f1": 0.9342324895460301,
+    "baseline_logreg_accuracy": 0.9370932754880694,
+    "baseline_logreg_macro_f1": 0.927945600600955,
+    "n_labelled": 922
+  },
+  "forecaster": {
+    "lstm_mae_inr": {
+      "Bills & Fees": 968.6,
+      "Food & Drinks": 172.6,
+      "Transport": 141.3
+    },
+    "baseline_last4wk_mae_inr": {
+      "Bills & Fees": 1363.8,
+      "Food & Drinks": 272.0,
+      "Transport": 190.0
+    },
+    "lstm_mae_mean": 427.5,
+    "baseline_mae_mean": 608.6,
+    "n_weeks": 69,
+    "n_train_windows": 49,
+    "n_test_windows": 12
+  },
+  "anomaly": {
+    "threshold": 0.040155909955501556,
+    "flagged": 34,
+    "n": 934,
+    "synthetic_recall": 0.73
+  }
+}

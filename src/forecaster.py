@@ -84,12 +84,27 @@ def train(exp):
     full.save(MODELS_DIR / "forecaster.keras")
     joblib.dump({"scale": scale}, MODELS_DIR / "forecaster_prep.joblib")
 
-    nxt = np.clip(np.expm1(full.predict(logm[-WINDOW:][None] / scale, verbose=0)[0] * scale), 0, None)
+    return metrics, next_week(full, scale, exp)
+
+
+def next_week(model, scale, exp):
+    """Forecast the week after the last transaction, from the latest WINDOW weeks."""
+    m = weekly_matrix(exp)
+    logm = np.log1p(m.values)
+    nxt = np.clip(np.expm1(model.predict(logm[-WINDOW:][None] / scale, verbose=0)[0] * scale), 0, None)
     start = m.index[-1] + pd.Timedelta(days=7)
-    forecast = pd.DataFrame({
+    return pd.DataFrame({
         "week_start": start.strftime("%Y-%m-%d"),
         "category": CATEGORIES,
         "predicted_inr": nxt.round(0),
         "last_4wk_avg_inr": m.values[-4:].mean(0).round(0),
     })
-    return metrics, forecast
+
+
+class Forecaster:
+    def __init__(self):
+        self.model = tf.keras.models.load_model(MODELS_DIR / "forecaster.keras")
+        self.scale = joblib.load(MODELS_DIR / "forecaster_prep.joblib")["scale"]
+
+    def predict(self, exp):
+        return next_week(self.model, self.scale, exp)
