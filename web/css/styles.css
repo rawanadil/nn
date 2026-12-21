@@ -172,6 +172,7 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 .grid { display: grid; gap: 20px; }
 .kpis { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .cols-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.cols-3.model-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .cols-3-1 { grid-template-columns: minmax(0, 2.1fr) minmax(0, 1fr); }
 .cols-3-2 { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); align-items: start; }
 
@@ -304,6 +305,38 @@ input[type="date"], input[type="time"] { direction: ltr; text-align: right; }
   padding: 10px 14px; border-radius: 10px; font-size: .86rem;
 }
 
+.opt { font-weight: 400; color: var(--text-3); }
+.photo-box {
+  border: 1.5px dashed var(--border-strong); border-radius: 12px; background: var(--surface-2);
+  transition: border-color .15s, background .15s; position: relative; overflow: hidden;
+}
+.photo-box:focus { outline: none; border-color: var(--brand); box-shadow: var(--ring); }
+.photo-box.drag { border-color: var(--brand); background: var(--brand-50); }
+.photo-empty { text-align: center; padding: 18px 14px; }
+.photo-empty p { font-size: .82rem; color: var(--text-3); margin: 6px auto 12px; max-width: 360px; }
+.photo-icon { width: 44px; height: 44px; border-radius: 12px; margin: 0 auto; display: grid; place-items: center; background: var(--surface); border: 1px solid var(--border); color: var(--brand); }
+.photo-icon svg { width: 22px; height: 22px; }
+.photo-btns { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; }
+.kbd { font-family: inherit; font-size: .75rem; padding: 1px 6px; border: 1px solid var(--border-strong); border-radius: 5px; background: var(--surface); color: var(--text-2); direction: ltr; display: inline-block; }
+.photo-filled { display: flex; gap: 14px; padding: 12px; align-items: center; }
+.photo-filled img { width: 96px; height: 96px; object-fit: cover; border-radius: 10px; border: 1px solid var(--border); flex: none; background: var(--surface); }
+.photo-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; font-size: .82rem; color: var(--text-2); }
+.photo-info .p-title { font-weight: 600; color: var(--text-1); font-size: .92rem; }
+.photo-info .p-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.photo-info .p-top { color: var(--text-3); font-size: .76rem; direction: ltr; text-align: right; }
+.photo-info .p-warn { color: var(--warn-text); background: var(--warn-bg); border: 1px solid var(--warn-border); border-radius: 8px; padding: 6px 10px; }
+.photo-info .p-loading { display: flex; align-items: center; gap: 8px; color: var(--text-3); }
+.photo-info .p-loading .spinner { display: block; border-color: var(--border-strong); border-top-color: var(--brand); }
+.photo-clear {
+  position: absolute; top: 8px; inset-inline-end: 8px; width: 28px; height: 28px; border-radius: 50%; border: 1px solid var(--border);
+  background: var(--surface); color: var(--text-2); cursor: pointer; font-size: 1.1rem; line-height: 1;
+}
+.photo-clear:hover { color: var(--critical); border-color: var(--critical-border); }
+.cam-dialog { border: none; border-radius: 16px; padding: 14px; background: var(--surface); box-shadow: var(--shadow-lg); width: min(560px, 94vw); }
+.cam-dialog::backdrop { background: rgba(8, 12, 24, .6); }
+.cam-dialog video { width: 100%; border-radius: 10px; background: #000; display: block; }
+.cam-actions { display: flex; justify-content: space-between; gap: 10px; margin-top: 12px; }
+
 /* ---------- buttons ---------- */
 .btn {
   display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 44px; padding: 0 18px;
@@ -410,7 +443,7 @@ input[type="date"], input[type="time"] { direction: ltr; text-align: right; }
   .scrim.show { display: block; position: fixed; inset: 0; background: rgba(8, 12, 25, .45); z-index: 30; }
   .menu-btn { display: grid; }
   .topbar, .content { padding-left: 16px; padding-right: 16px; }
-  .cols-3 { grid-template-columns: 1fr; }
+  .cols-3, .cols-3.model-cards { grid-template-columns: 1fr; }
   .status-pill { display: none; }
 }
 @media (max-width: 560px) {

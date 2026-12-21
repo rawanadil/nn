@@ -32,6 +32,7 @@ class ExpenseService:
 
     def _load_models(self):
         self.clf, self.det, self.fc = CategoryPredictor(), AnomalyDetector(), Forecaster()
+        self.img = None
 
     # ------------------------------------------------------------------ data
     def _user_rows(self):
@@ -65,9 +66,16 @@ class ExpenseService:
         cat, conf = self.clf.predict([title])
         return {"category": str(cat[0]), "confidence": _f(conf[0])}
 
-    def add(self, title, amount, date, category=None):
+    def classify_image(self, data: bytes):
+        if self.img is None:   # loaded on first use: it downloads ImageNet weights once
+            from image_classifier import ImagePredictor
+            self.img = ImagePredictor()
+        return self.img.predict(data)
+
+    def add(self, title, amount, date, category=None, image_confidence=None):
         pred = self.classify(title)
         cat = category or pred["category"]
+        from_image = bool(category) and image_confidence is not None
         row = pd.DataFrame({"date": [pd.Timestamp(date)], "title": [title], "amount": [amount], "category": [cat]})
         score, flag = self.det.score(row)
         score, flag = float(score[0]), bool(flag[0])
@@ -75,11 +83,13 @@ class ExpenseService:
         with sqlite3.connect(DB_PATH) as con:
             cur = con.execute("INSERT INTO user_transactions VALUES (?,?,?,?,?,?,?,?,?)", (
                 pd.Timestamp(date).strftime("%Y-%m-%d %H:%M"), title, amount, cat,
-                "user" if category else "model", pred["confidence"], score, int(flag),
+                "image" if from_image else "user" if category else "model",
+                image_confidence if from_image else pred["confidence"], score, int(flag),
                 datetime.now().strftime("%Y-%m-%d %H:%M:%S")))
             new_id = cur.lastrowid
         return {"id": new_id, "title": title, "amount": amount, "category": cat, "predicted": pred["category"],
-                "confidence": pred["confidence"], "manual": bool(category), "score": _f(score),
+                "confidence": image_confidence if from_image else pred["confidence"],
+                "manual": bool(category) and not from_image, "from_image": from_image, "score": _f(score),
                 "threshold": _f(self.det.threshold), "is_anomaly": flag, "median": median,
                 "ratio": _f(amount / median) if median else None}
 
@@ -154,4 +164,7 @@ class ExpenseService:
 
     def models(self):
         p = OUT_DIR / "summary.json"
-        return json.loads(p.read_text()) if p.exists() else {}
+        from image_classifier import CLASS_TO_CAT
+        out = json.loads(p.read_text()) if p.exists() else {}
+        out["image"] = {"mapped_classes": len(CLASS_TO_CAT)}
+        return out

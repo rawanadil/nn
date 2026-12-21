@@ -14,7 +14,7 @@
     add: ['إضافة معاملة', 'دخّل مصروف جديد وخلي الذكاء الاصطناعي يحلله'],
     forecast: ['التوقع', 'شكد راح تصرف الأسبوع الجاي حسب شبكة LSTM'],
     alerts: ['التنبيهات', 'المصاريف غير الطبيعية اللي كشفها الـ Autoencoder'],
-    models: ['المودلات والنتائج', 'الشبكات العصبية الثلاث ونتائج تقييمها'],
+    models: ['المودلات والنتائج', 'الشبكات العصبية الأربع ونتائج تقييمها'],
   };
   const ICONS = {
     wallet: '<svg viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="14" rx="2.5"/><path d="M3 10h18M16 15h2"/></svg>',
@@ -91,7 +91,7 @@
   }
 
   // ---------------------------------------------------------------- state
-  const state = { months: '', meta: null, catChoice: '', alertFilter: 'all', alerts: null, lastResult: null };
+  const state = { months: '', meta: null, catChoice: '', imageConf: null, alertFilter: 'all', alerts: null, lastResult: null };
 
   // ---------------------------------------------------------------- overview
   async function loadOverview() {
@@ -152,8 +152,107 @@
       CATS.map((c) => `<button type="button" data-cat="${c}">${CAT_ICON[c]} ${CAT_AR[c]}</button>`).join('');
     box.addEventListener('click', (e) => {
       const b = e.target.closest('button'); if (!b) return;
-      $$('button', box).forEach((x) => x.classList.toggle('active', x === b));
-      state.catChoice = b.dataset.cat;
+      setCat(b.dataset.cat);
+      state.imageConf = null;   // chosen by hand, not by the photo model
+    });
+  }
+  function setCat(cat) {
+    $$('#cat-picker button').forEach((x) => x.classList.toggle('active', x.dataset.cat === cat));
+    state.catChoice = cat;
+  }
+
+  // ---------------------------------------------------------------- photo -> category (model 4)
+  const MAX_SIDE = 640;
+  function toDataURL(blob) {
+    return new Promise((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => {
+        const k = Math.min(1, MAX_SIDE / Math.max(img.width, img.height));
+        const c = document.createElement('canvas');
+        c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+        c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+        URL.revokeObjectURL(img.src);
+        resolve(c.toDataURL('image/jpeg', 0.9));
+      };
+      img.onerror = () => reject(new Error('ما كدرت أفتح الصورة'));
+      img.src = URL.createObjectURL(blob);
+    });
+  }
+
+  function clearPhoto() {
+    $('#photo-filled').hidden = true; $('#photo-empty').hidden = false;
+    $('#photo-img').removeAttribute('src');
+    if (state.imageConf !== null) setCat('');
+    state.imageConf = null;
+  }
+
+  async function handlePhoto(blob) {
+    if (!blob || !blob.type.startsWith('image/')) { toast('هذا الملف مو صورة', 'bad'); return; }
+    let url;
+    try { url = await toDataURL(blob); } catch (e) { toast(e.message, 'bad'); return; }
+    $('#photo-img').src = url;
+    $('#photo-empty').hidden = true; $('#photo-filled').hidden = false;
+    const info = $('#photo-info');
+    info.innerHTML = '<div class="p-loading"><span class="spinner"></span>المودل دا يتعرّف على الصورة…</div>';
+    try {
+      const r = await api('classify-image', { method: 'POST', body: JSON.stringify({ image: url }) });
+      const top = r.top.map((t) => `${esc(t.label)} ${(t.prob * 100).toFixed(0)}%`).join(' · ');
+      if (r.sure) {
+        $('#f-title').value = r.title; $('#f-title').classList.remove('invalid');
+        $('#suggest').hidden = true;
+        setCat(r.category); state.imageConf = r.confidence;
+        info.innerHTML = `<div class="p-title">${esc(r.title)}</div>
+          <div class="p-row">${catChip(r.category)}<span>ثقة ${pct(r.confidence)}</span></div>
+          <div class="p-top">${top}</div>`;
+      } else {
+        state.imageConf = null;
+        info.innerHTML = `<div class="p-warn">المودل مو متأكد شنو هذا الشي، اكتب الوصف أو اختار الصنف بنفسك.</div>
+          <div class="p-top">${top}</div>`;
+      }
+    } catch (e) {
+      info.innerHTML = `<div class="p-warn">ما كدرت أحلل الصورة: ${esc(e.message)}</div>`;
+    }
+  }
+
+  let camStream = null;
+  function stopCam() { camStream?.getTracks().forEach((t) => t.stop()); camStream = null; }
+  async function openCamera() {
+    // Phones: the native camera through the file input. Computers: a live webcam preview.
+    if (matchMedia('(pointer: coarse)').matches || !navigator.mediaDevices?.getUserMedia) { $('#cam-in').click(); return; }
+    try {
+      camStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+    } catch { $('#cam-in').click(); return; }
+    $('#cam-video').srcObject = camStream;
+    $('#cam-dialog').showModal();
+  }
+
+  function wirePhoto() {
+    const box = $('#photo-box');
+    const pick = (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) handlePhoto(f); };
+    $('#file-in').addEventListener('change', pick);
+    $('#cam-in').addEventListener('change', pick);
+    $('#upload-btn').addEventListener('click', () => $('#file-in').click());
+    $('#cam-btn').addEventListener('click', openCamera);
+    $('#photo-clear').addEventListener('click', clearPhoto);
+    $('#cam-cancel').addEventListener('click', () => $('#cam-dialog').close());
+    $('#cam-dialog').addEventListener('close', stopCam);
+    $('#cam-shot').addEventListener('click', () => {
+      const v = $('#cam-video'), c = document.createElement('canvas');
+      c.width = v.videoWidth; c.height = v.videoHeight;
+      c.getContext('2d').drawImage(v, 0, 0);
+      c.toBlob((b) => { $('#cam-dialog').close(); handlePhoto(b); }, 'image/jpeg', 0.92);
+    });
+    ['dragenter', 'dragover'].forEach((ev) => box.addEventListener(ev, (e) => { e.preventDefault(); box.classList.add('drag'); }));
+    ['dragleave', 'drop'].forEach((ev) => box.addEventListener(ev, () => box.classList.remove('drag')));
+    box.addEventListener('drop', (e) => {
+      e.preventDefault();
+      const f = [...e.dataTransfer.files].find((x) => x.type.startsWith('image/'));
+      if (f) handlePhoto(f); else toast('ما لكيت صورة. احفظ الصورة أولاً أو انسخها والصقها بـ Ctrl+V', 'bad');
+    });
+    document.addEventListener('paste', (e) => {
+      if (!$('#page-add').classList.contains('active')) return;
+      const item = [...(e.clipboardData?.items || [])].find((x) => x.type.startsWith('image/'));
+      if (item) { e.preventDefault(); handlePhoto(item.getAsFile()); }
     });
   }
 
@@ -189,7 +288,7 @@
       <div class="metric-list">
         <div class="metric"><div class="metric-top"><span class="k">الصنف</span>${catChip(r.category)}</div></div>
         <div class="metric">
-          <div class="metric-top"><span class="k">ثقة المودل الأول (التصنيف)</span><span class="v">${pct(r.confidence)}</span></div>
+          <div class="metric-top"><span class="k">${r.from_image ? 'ثقة مودل الصور (MobileNetV2)' : 'ثقة المودل الأول (التصنيف)'}</span><span class="v">${pct(r.confidence)}</span></div>
           <div class="meter"><span style="width:${r.confidence * 100}%;background:var(--brand)"></span></div>
         </div>
         <div class="metric">
@@ -228,10 +327,12 @@
       const btn = $('#submit-btn'); btn.classList.add('loading'); btn.disabled = true;
       try {
         const r = await api('transactions', { method: 'POST', body: JSON.stringify({
-          title, amount, date: `${$('#f-date').value}T${$('#f-time').value}`, category: state.catChoice || null }) });
+          title, amount, date: `${$('#f-date').value}T${$('#f-time').value}`, category: state.catChoice || null,
+          image_confidence: state.catChoice && state.imageConf !== null ? state.imageConf : null }) });
         renderResult(r);
         toast(r.is_anomaly ? 'انحفظت المعاملة · عليها تنبيه صرف زايد' : 'انحفظت المعاملة بنجاح', r.is_anomaly ? 'bad' : '');
         form.reset(); $('#f-date').value = state.meta.next_date; $('#f-time').value = '12:00'; $('#suggest').hidden = true;
+        clearPhoto();
         await Promise.all([loadUserTable(), refreshBadge()]);
       } catch (ex) {
         err.textContent = `صار خطأ: ${ex.message}`; err.hidden = false;
@@ -377,6 +478,10 @@
         [['التنبيهات', `<span class="num">${an.flagged} / ${an.n}</span>`], ['كشف الشذوذ الاصطناعي', pct(an.synthetic_recall), true],
          ['العتبة', `<span class="num">${(an.threshold || 0).toFixed(3)}</span>`], ['عدد الشبكات', '5']],
         ['عنق زجاجة 8 ← 2 ← 8', 'خطأ إعادة البناء > percentile 95', 'التنبيه بس للمبالغ الأعلى من الوسيط']),
+      card(4, 'التصنيف من الصورة', 'MobileNetV2 CNN · Transfer Learning', 'تصوّر الشي أو ترفع صورته، والمودل يعرف شنو هو ويحدد صنفه بدون ما تكتب الوصف.',
+        [['التدريب المسبق', 'ImageNet'], ['أصناف ImageNet', '<span class="num">1000</span>'],
+         ['المربوطة بأصنافنا', `<span class="num">${m.image ? m.image.mapped_classes : '–'}</span>`], ['حجم الصورة', '<span class="num">224×224</span>']],
+        ['الكاميرا أو رفع صورة أو لصقها من Google', 'مجموع الاحتمالات لكل صنف من أصنافنا', 'إذا ما متأكد يطلب منك تختار بنفسك']),
     ].join('');
   }
 
@@ -424,7 +529,7 @@
     if (saved) document.documentElement.dataset.theme = saved;
     else if (matchMedia('(prefers-color-scheme: dark)').matches) document.documentElement.dataset.theme = 'dark';
     chartDefaults();
-    wireShell(); buildCatPicker(); wireSuggest(); wireForm();
+    wireShell(); buildCatPicker(); wireSuggest(); wirePhoto(); wireForm();
     state.meta = await api('meta');
     $('#f-date').value = state.meta.next_date;
     $('#data-period').innerHTML = `<span class="num">${state.meta.start}</span> ← <span class="num">${state.meta.end}</span>`;

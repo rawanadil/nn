@@ -119,8 +119,28 @@
       <section class="page" id="page-add">
         <div class="grid cols-3-2">
           <div class="card">
-            <div class="card-head"><div><h3>معاملة جديدة</h3><p>النظام يصنّفها ويفحصها تلقائياً قبل الحفظ</p></div></div>
+            <div class="card-head"><div><h3>معاملة جديدة</h3><p>النظام يصنّفها من الوصف أو من الصورة ويفحصها تلقائياً قبل الحفظ</p></div></div>
             <form id="tx-form" class="form" novalidate>
+              <div class="field">
+                <label>صورة الشي <span class="opt">(اختياري، بدل ما تكتب الوصف)</span></label>
+                <div class="photo-box" id="photo-box" tabindex="0">
+                  <div class="photo-empty" id="photo-empty">
+                    <div class="photo-icon"><svg viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg></div>
+                    <p>صوّر الشي اللي اشتريته، أو ارفع صورة، أو اسحبها لهنا، أو انسخ صورة من Google والصقها بـ <b class="kbd">Ctrl+V</b></p>
+                    <div class="photo-btns">
+                      <button type="button" class="btn btn-ghost btn-sm" id="cam-btn">📷 صوّر</button>
+                      <button type="button" class="btn btn-ghost btn-sm" id="upload-btn">🖼️ ارفع صورة</button>
+                    </div>
+                  </div>
+                  <div class="photo-filled" id="photo-filled" hidden>
+                    <img id="photo-img" alt="صورة المعاملة">
+                    <div class="photo-info" id="photo-info"></div>
+                    <button type="button" class="photo-clear" id="photo-clear" aria-label="شيل الصورة">×</button>
+                  </div>
+                </div>
+                <input type="file" id="file-in" accept="image/*" hidden>
+                <input type="file" id="cam-in" accept="image/*" capture="environment" hidden>
+              </div>
               <div class="field">
                 <label for="f-title">وصف المعاملة</label>
                 <input id="f-title" type="text" maxlength="80" placeholder="مثلاً: Bus، Snacks، Netflix، Petrol" autocomplete="off" required>
@@ -214,8 +234,8 @@
         <div class="card">
           <div class="card-head"><div><h3>سير العمل (Pipeline)</h3><p>شلون تمر المعاملة بالنظام</p></div></div>
           <ol class="pipeline">
-            <li><span class="step">1</span><div><b>إدخال</b><p>وصف + مبلغ + تاريخ</p></div></li>
-            <li><span class="step">2</span><div><b>تصنيف</b><p>TF-IDF + شبكة Dense</p></div></li>
+            <li><span class="step">1</span><div><b>إدخال</b><p>وصف أو صورة + مبلغ + تاريخ</p></div></li>
+            <li><span class="step">2</span><div><b>تصنيف</b><p>TF-IDF + Dense، أو MobileNetV2 للصورة</p></div></li>
             <li><span class="step">3</span><div><b>فحص الشذوذ</b><p>Autoencoder × 5</p></div></li>
             <li><span class="step">4</span><div><b>حفظ</b><p>SQLite</p></div></li>
             <li><span class="step">5</span><div><b>توقع</b><p>LSTM أسبوعي</p></div></li>
@@ -226,6 +246,14 @@
     </div>
   </main>
 </div>
+
+<dialog class="cam-dialog" id="cam-dialog">
+  <video id="cam-video" autoplay playsinline muted></video>
+  <div class="cam-actions">
+    <button type="button" class="btn btn-ghost" id="cam-cancel">إلغاء</button>
+    <button type="button" class="btn btn-primary" id="cam-shot">📸 التقط</button>
+  </div>
+</dialog>
 
 <div class="toast-stack" id="toasts"></div>
 

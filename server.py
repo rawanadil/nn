@@ -2,6 +2,7 @@
 
 Run:  python server.py      then open http://localhost:8000
 """
+import base64
 import os
 import sys
 from datetime import datetime
@@ -15,6 +16,7 @@ sys.path.insert(0, str(ROOT / "src"))
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
+from PIL import UnidentifiedImageError
 from pydantic import BaseModel, Field
 
 from data import CATEGORIES
@@ -29,6 +31,11 @@ class NewTransaction(BaseModel):
     amount: float = Field(gt=0, le=10_000_000)
     date: datetime
     category: Optional[str] = None
+    image_confidence: Optional[float] = Field(default=None, ge=0, le=1)   # set when the category came from a photo
+
+
+class ImageIn(BaseModel):
+    image: str = Field(min_length=20, max_length=12_000_000)   # data URL or base64 of a JPEG/PNG
 
 
 @app.get("/api/meta")
@@ -43,11 +50,26 @@ def classify(title: str):
     return svc.classify(title.strip())
 
 
+@app.post("/api/classify-image")
+def classify_image(body: ImageIn):
+    data = body.image.split(",", 1)[-1]
+    try:
+        raw = base64.b64decode(data, validate=True)
+    except ValueError:
+        raise HTTPException(400, "bad image data")
+    try:
+        return svc.classify_image(raw)
+    except UnidentifiedImageError:
+        raise HTTPException(400, "الملف مو صورة")
+    except OSError as e:   # weights could not be downloaded (no internet on first run)
+        raise HTTPException(503, f"مودل الصور مو متوفر: {e}")
+
+
 @app.post("/api/transactions")
 def add(tx: NewTransaction):
     if tx.category and tx.category not in CATEGORIES:
         raise HTTPException(400, "unknown category")
-    return svc.add(tx.title.strip(), tx.amount, tx.date, tx.category)
+    return svc.add(tx.title.strip(), tx.amount, tx.date, tx.category, tx.image_confidence)
 
 
 @app.get("/api/transactions")
